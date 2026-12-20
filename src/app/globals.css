@@ -820,7 +820,7 @@ h3 {
   gap: 6px;
   min-width: 0;
 }
-.field > span {
+.field > :is(span, label) {
   font-weight: 600;
   font-size: 13px;
 }
@@ -953,6 +953,69 @@ input[type="range"] {
 }
 .hint + .button-row {
   margin-top: 9px;
+}
+.bg-controls {
+  display: grid;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.bg-status {
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0;
+}
+.bg-palette {
+  display: grid;
+  gap: 8px;
+}
+.bg-palette-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.swatch-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.swatch {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 0.12s, border-color 0.12s;
+}
+.swatch:hover {
+  transform: scale(1.06);
+}
+.swatch[aria-pressed="true"] {
+  border-color: #55743a;
+  outline: 2px solid #55743a;
+  outline-offset: 2px;
+}
+.color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.color-picker input[type="color"] {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
 }
 .preview-panel {
   overflow: hidden;

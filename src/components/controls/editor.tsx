@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Cropper from "react-easy-crop";
 import { useIsFetching } from "@tanstack/react-query";
 import {
@@ -27,8 +27,17 @@ import {
 } from "@/lib/export/render";
 import type { Paper, Layout, Service, Settings } from "@/lib/api/contract";
 import type { Photo } from "@/lib/image";
+import { autoCropCard } from "@/lib/image/card-crop";
+import { removePortraitBackground } from "@/lib/image/background";
 const defaultTrim = { zoom: 1, x: 0.5, y: 0.5 };
 type Trim = typeof defaultTrim;
+const passportBackgrounds = [
+  { hex: "#ffffff", en: "White", ta: "வெள்ளை" },
+  { hex: "#bfe3ff", en: "Sky blue", ta: "வான் நீலம்" },
+  { hex: "#1d4ed8", en: "Royal blue", ta: "அடர் நீலம்" },
+  { hex: "#e5e7eb", en: "Light grey", ta: "வெளிர் சாம்பல்" },
+  { hex: "#dc2626", en: "Red", ta: "சிவப்பு" },
+] as const;
 function picture(photo: Photo | null, angle: number, trim: Trim): Picture {
   const pic = { photo, angle };
   if (trim.zoom === 1) return pic;
@@ -53,8 +62,11 @@ function EditorBody({
   settings: Settings;
 }) {
   const l = useText(),
+    lRef = useRef(l),
+    { toast } = useStudio(),
     passport = service === "PASSPORT",
     store = useEditor();
+  lRef.current = l;
   const [paper, setPaper] = useState<Paper>(settings.defaultPaper),
     [layout, setLayout] = useState<Layout>(settings.aadhaarLayout),
     [margin, setMargin] = useState(settings.marginMm),
@@ -74,12 +86,119 @@ function EditorBody({
     [uploadRevision, setUploadRevision] = useState(0),
     [pan, setPan] = useState({ x: 0, y: 0 }),
     [crop, setCrop] = useState<Crop | null>(null),
+    [removeBg, setRemoveBg] = useState(false),
+    [bgColor, setBgColor] = useState("#ffffff"),
+    [cutout, setCutout] = useState<Photo | null>(null),
+    [removingBg, setRemovingBg] = useState(false),
+    [autoCrop, setAutoCrop] = useState({ front: true, back: true }),
+    [cropped, setCropped] = useState<{
+      front: Photo | null;
+      back: Photo | null;
+    }>({ front: null, back: null }),
+    [cropping, setCropping] = useState({ front: false, back: false }),
     [controls, setControls] = useState(true);
   useEffect(() => {
     setControls(window.matchMedia("(min-width: 720px)").matches);
     return () =>
       useEditor.getState().clear(passport ? ["portrait"] : ["front", "back"]);
   }, [passport]);
+  useEffect(() => {
+    return () => {
+      if (cutout) URL.revokeObjectURL(cutout.url);
+    };
+  }, [cutout]);
+  useEffect(() => {
+    if (passport || !store.front) {
+      setCropped((prev) => {
+        if (prev.front) URL.revokeObjectURL(prev.front.url);
+        return prev.front ? { ...prev, front: null } : prev;
+      });
+      setCropping((prev) => (prev.front ? { ...prev, front: false } : prev));
+      return;
+    }
+    let cancelled = false;
+    setCropping((prev) => ({ ...prev, front: true }));
+    autoCropCard(store.front)
+      .then((next) => {
+        if (cancelled) {
+          if (next) URL.revokeObjectURL(next.url);
+          return;
+        }
+        setCropped((prev) => {
+          if (prev.front) URL.revokeObjectURL(prev.front.url);
+          return { ...prev, front: next };
+        });
+        setCropping((prev) => ({ ...prev, front: false }));
+      })
+      .catch(() => {
+        if (!cancelled) setCropping((prev) => ({ ...prev, front: false }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [passport, store.front]);
+  useEffect(() => {
+    if (passport || !store.back) {
+      setCropped((prev) => {
+        if (prev.back) URL.revokeObjectURL(prev.back.url);
+        return prev.back ? { ...prev, back: null } : prev;
+      });
+      setCropping((prev) => (prev.back ? { ...prev, back: false } : prev));
+      return;
+    }
+    let cancelled = false;
+    setCropping((prev) => ({ ...prev, back: true }));
+    autoCropCard(store.back)
+      .then((next) => {
+        if (cancelled) {
+          if (next) URL.revokeObjectURL(next.url);
+          return;
+        }
+        setCropped((prev) => {
+          if (prev.back) URL.revokeObjectURL(prev.back.url);
+          return { ...prev, back: next };
+        });
+        setCropping((prev) => ({ ...prev, back: false }));
+      })
+      .catch(() => {
+        if (!cancelled) setCropping((prev) => ({ ...prev, back: false }));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [passport, store.back]);
+  useEffect(() => {
+    if (!passport || !removeBg || !store.portrait) {
+      setCutout(null);
+      setRemovingBg(false);
+      return;
+    }
+    let cancelled = false;
+    setRemovingBg(true);
+    removePortraitBackground(store.portrait)
+      .then((next) => {
+        if (cancelled) {
+          URL.revokeObjectURL(next.url);
+          return;
+        }
+        setCutout(next);
+        setRemovingBg(false);
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setRemovingBg(false);
+        setRemoveBg(false);
+        toast(
+          lRef.current(
+            "Could not remove the photo background.",
+            "படத்தின் பின்னணியை நீக்க இயலவில்லை.",
+          ),
+        );
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [passport, removeBg, store.portrait, toast]);
   const resetCrop = () => {
     setCropRevision((revision) => revision + 1);
     setZoom(1);
@@ -94,7 +213,10 @@ function EditorBody({
     store.put(slot, p);
     setAngles((a) => ({ ...a, [slot]: 0 }));
     if (slot === "portrait") resetCrop();
-    else setTrims((v) => ({ ...v, [slot]: defaultTrim }));
+    else {
+      setTrims((v) => ({ ...v, [slot]: defaultTrim }));
+      setAutoCrop((v) => ({ ...v, [slot]: true }));
+    }
   }
   function reset() {
     setPaper(settings.defaultPaper);
@@ -110,6 +232,10 @@ function EditorBody({
     setFeed(settings.rotateForPortraitFeed);
     setAngles({ front: 0, back: 0, portrait: 0 });
     setTrims({ front: defaultTrim, back: defaultTrim });
+    setAutoCrop({ front: true, back: true });
+    setRemoveBg(false);
+    setBgColor("#ffffff");
+    setCutout(null);
     resetCrop();
     setGuide(true);
   }
@@ -118,15 +244,23 @@ function EditorBody({
     store.clear(passport ? ["portrait"] : ["front", "back"]);
     reset();
   }
+  const frontPhoto =
+    autoCrop.front && cropped.front ? cropped.front : store.front;
+  const backPhoto = autoCrop.back && cropped.back ? cropped.back : store.back;
   const model: Model = useMemo(
     () => ({
       service,
       paper,
       layout,
       copies,
-      front: picture(store.front, angles.front, trims.front),
-      back: picture(store.back, angles.back, trims.back),
-      portrait: { photo: store.portrait, angle: angles.portrait, crop },
+      front: picture(frontPhoto, angles.front, trims.front),
+      back: picture(backPhoto, angles.back, trims.back),
+      portrait: {
+        photo: removeBg && cutout ? cutout : store.portrait,
+        angle: angles.portrait,
+        crop,
+        backgroundColor: removeBg && cutout ? bgColor : null,
+      },
       marginMm: margin,
       gapMm: gap,
       scale: size,
@@ -141,9 +275,12 @@ function EditorBody({
       paper,
       layout,
       copies,
-      store.front,
-      store.back,
+      frontPhoto,
+      backPhoto,
       store.portrait,
+      cutout,
+      removeBg,
+      bgColor,
       angles,
       trims,
       crop,
@@ -214,12 +351,31 @@ function EditorBody({
                     store.swap();
                     setAngles((a) => ({ ...a, front: a.back, back: a.front }));
                     setTrims((t) => ({ front: t.back, back: t.front }));
+                    setAutoCrop((v) => ({ front: v.back, back: v.front }));
                   }}
                 >
                   <ArrowLeftRight />
                   {l("Swap", "இடமாற்று")}
                 </Button>
               </div>
+            )}
+            {!passport && (cropping.front || cropping.back) && (
+              <p className="bg-status" role="status">
+                {l("Detecting card edges…", "அட்டை ஓரங்களைக் கண்டறிகிறது…")}
+              </p>
+            )}
+            {!passport && (cropped.front || cropped.back) && (
+              <Toggle
+                label={l(
+                  "Auto-crop to card size",
+                  "அட்டை அளவில் தானாக வெட்டு",
+                )}
+                value={
+                  (!cropped.front || autoCrop.front) &&
+                  (!cropped.back || autoCrop.back)
+                }
+                onChange={(v) => setAutoCrop({ front: v, back: v })}
+              />
             )}
           </div>
         </section>
@@ -236,7 +392,9 @@ function EditorBody({
               <div className="crop-stage">
                 <Cropper
                   key={cropRevision}
-                  image={store.portrait.url}
+                  image={
+                    removeBg && cutout ? cutout.url : store.portrait.url
+                  }
                   crop={pan}
                   zoom={zoom}
                   rotation={angles.portrait}
@@ -245,6 +403,11 @@ function EditorBody({
                   onZoomChange={setZoom}
                   onCropComplete={(_, px) => setCrop(px)}
                   showGrid={false}
+                  style={
+                    removeBg && cutout
+                      ? { containerStyle: { background: bgColor } }
+                      : undefined
+                  }
                 />
                 {guide && <div className="face-guide" />}
               </div>
@@ -268,6 +431,56 @@ function EditorBody({
                   value={guide}
                   onChange={setGuide}
                 />
+              </div>
+              <div className="bg-controls">
+                <Toggle
+                  label={l("Remove background", "பின்னணியை நீக்கு")}
+                  value={removeBg}
+                  onChange={setRemoveBg}
+                />
+                {removingBg && (
+                  <p className="bg-status" role="status">
+                    {l(
+                      "Removing background on this device…",
+                      "இச்சாதனத்திலேயே பின்னணியை நீக்குகிறது…",
+                    )}
+                  </p>
+                )}
+                {removeBg && (
+                  <div className="bg-palette">
+                    <span className="bg-palette-label">
+                      {l("Background color", "பின்னணி நிறம்")}
+                    </span>
+                    <div className="swatch-row">
+                      {passportBackgrounds.map((swatch) => (
+                        <button
+                          key={swatch.hex}
+                          type="button"
+                          className="swatch"
+                          style={{ backgroundColor: swatch.hex }}
+                          aria-label={l(swatch.en, swatch.ta)}
+                          aria-pressed={
+                            bgColor.toLowerCase() === swatch.hex
+                          }
+                          title={l(swatch.en, swatch.ta)}
+                          onClick={() => setBgColor(swatch.hex)}
+                        />
+                      ))}
+                      <label className="color-picker">
+                        <input
+                          type="color"
+                          aria-label={l(
+                            "Custom background color",
+                            "விருப்ப பின்னணி நிறம்",
+                          )}
+                          value={bgColor}
+                          onChange={(e) => setBgColor(e.target.value)}
+                        />
+                        <span>{l("Custom", "விருப்பம்")}</span>
+                      </label>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           </section>
@@ -398,6 +611,15 @@ function EditorBody({
                           {l("Adjust", "சரிசெய்")} ·{" "}
                           {slot === "front" ? frontLabel : backLabel}
                         </summary>
+                        {cropped[slot] && (
+                          <Toggle
+                            label={l("Auto-crop card", "அட்டை தானியங்கி வெட்டு")}
+                            value={autoCrop[slot]}
+                            onChange={(v) =>
+                              setAutoCrop((prev) => ({ ...prev, [slot]: v }))
+                            }
+                          />
+                        )}
                         <Field label={l("Trim edges (zoom)", "ஓரங்களை வெட்டு")}>
                           <input
                             type="range"

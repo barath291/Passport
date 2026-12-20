@@ -12,6 +12,7 @@ export type Picture = {
   photo: Photo | null;
   angle: number;
   crop?: Crop | null;
+  backgroundColor?: string | null;
 };
 export type Model = {
   service: Service;
@@ -60,6 +61,10 @@ function paint(ctx: CanvasRenderingContext2D, p: Placement, pic: Picture) {
   ctx.beginPath();
   ctx.rect(p.xMm, p.yMm, p.wMm, p.hMm);
   ctx.clip();
+  if (pic.backgroundColor) {
+    ctx.fillStyle = pic.backgroundColor;
+    ctx.fillRect(p.xMm, p.yMm, p.wMm, p.hMm);
+  }
   ctx.translate(p.xMm, p.yMm);
   ctx.scale(p.wMm / crop.width, p.hMm / crop.height);
   ctx.translate(size.width / 2 - crop.x, size.height / 2 - crop.y);

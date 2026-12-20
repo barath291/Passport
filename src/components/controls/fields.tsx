@@ -1,16 +1,18 @@
-import { useId, type ReactNode } from "react";
+import { cloneElement, useId, type ReactElement } from "react";
 export function Field({
   label,
   children,
 }: {
   label: string;
-  children: ReactNode;
+  children: ReactElement<{ id?: string }>;
 }) {
+  const generatedId = useId();
+  const id = children.props.id ?? generatedId;
   return (
-    <label className="field">
-      <span>{label}</span>
-      {children}
-    </label>
+    <div className="field">
+      <label htmlFor={id}>{label}</label>
+      {cloneElement(children, { id })}
+    </div>
   );
 }
 export function Toggle({

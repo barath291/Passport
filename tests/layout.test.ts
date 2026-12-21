@@ -50,6 +50,31 @@ describe("Aadhaar fitting", () => {
     expect(a.wMm).toBeCloseTo(85.6);
     expect(a.hMm).toBeCloseTo(54);
   });
+  it("contains wide, tall, and background-heavy photos at full slot scale without forcing 85.6:54", () => {
+    const wide = 2.4; // e.g. 480x200
+    const tall = 0.5; // e.g. 200x400
+    const withBackground = 0.75; // e.g. 450x600 phone photo with surrounding desk
+
+    for (const s of Object.values(sheets)) {
+      const maxW = (s.widthMm - 2 * opts.marginMm - opts.gapMm) / 2;
+      const maxH = s.heightMm - 2 * opts.marginMm;
+
+      for (const [aRatio, bRatio] of [
+        [wide, tall],
+        [withBackground, wide],
+        [tall, withBackground],
+      ] as const) {
+        const [a, b] = computeAadhaarSideBySide(s, aRatio, bRatio, opts);
+        contained(a, s);
+        contained(b, s);
+        expect(a.wMm / a.hMm).toBeCloseTo(aRatio);
+        expect(b.wMm / b.hMm).toBeCloseTo(bRatio);
+        // Each slot scales to fit width or height, whichever limits first.
+        expect(Math.max(a.wMm / maxW, a.hMm / maxH)).toBeCloseTo(1);
+        expect(Math.max(b.wMm / maxW, b.hMm / maxH)).toBeCloseTo(1);
+      }
+    }
+  });
 });
 describe("Passport grid", () => {
   for (const [paper, s] of Object.entries(sheets))

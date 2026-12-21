@@ -954,6 +954,9 @@ input[type="range"] {
 .hint + .button-row {
   margin-top: 9px;
 }
+.button-row + .bg-controls {
+  margin-top: 10px;
+}
 .bg-controls {
   display: grid;
   gap: 10px;
@@ -1021,9 +1024,9 @@ input[type="range"] {
   overflow: hidden;
 }
 .preview-stage {
-  min-height: 220px;
-  height: clamp(240px, 27vw, 440px);
-  padding: 26px;
+  min-height: 0;
+  height: auto;
+  padding: 16px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1038,7 +1041,7 @@ input[type="range"] {
 .preview-stage canvas {
   display: block;
   max-width: 100%;
-  max-height: 100%;
+  max-height: min(62vh, 460px);
   width: auto;
   height: auto;
   box-shadow: 0 3px 12px #1b261c31;
@@ -1476,8 +1479,8 @@ input[type="range"] {
     padding: 15px;
   }
   .preview-stage {
-    height: 248px;
-    padding: 20px;
+    height: auto;
+    padding: 12px;
   }
   .action-bar {
     bottom: 64px;

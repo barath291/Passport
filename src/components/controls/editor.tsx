@@ -90,12 +90,13 @@ function EditorBody({
     [bgColor, setBgColor] = useState("#ffffff"),
     [cutout, setCutout] = useState<Photo | null>(null),
     [removingBg, setRemovingBg] = useState(false),
-    [autoCrop, setAutoCrop] = useState({ front: true, back: true }),
+    [autoCrop, setAutoCrop] = useState({ front: false, back: false }),
     [cropped, setCropped] = useState<{
       front: Photo | null;
       back: Photo | null;
     }>({ front: null, back: null }),
     [cropping, setCropping] = useState({ front: false, back: false }),
+    [cropFailed, setCropFailed] = useState({ front: false, back: false }),
     [controls, setControls] = useState(true);
   useEffect(() => {
     setControls(window.matchMedia("(min-width: 720px)").matches);
@@ -108,65 +109,60 @@ function EditorBody({
     };
   }, [cutout]);
   useEffect(() => {
-    if (passport || !store.front) {
+    const slots = [
+      ["front", store.front, autoCrop.front],
+      ["back", store.back, autoCrop.back],
+    ] as const;
+    if (passport) {
       setCropped((prev) => {
         if (prev.front) URL.revokeObjectURL(prev.front.url);
-        return prev.front ? { ...prev, front: null } : prev;
-      });
-      setCropping((prev) => (prev.front ? { ...prev, front: false } : prev));
-      return;
-    }
-    let cancelled = false;
-    setCropping((prev) => ({ ...prev, front: true }));
-    autoCropCard(store.front)
-      .then((next) => {
-        if (cancelled) {
-          if (next) URL.revokeObjectURL(next.url);
-          return;
-        }
-        setCropped((prev) => {
-          if (prev.front) URL.revokeObjectURL(prev.front.url);
-          return { ...prev, front: next };
-        });
-        setCropping((prev) => ({ ...prev, front: false }));
-      })
-      .catch(() => {
-        if (!cancelled) setCropping((prev) => ({ ...prev, front: false }));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [passport, store.front]);
-  useEffect(() => {
-    if (passport || !store.back) {
-      setCropped((prev) => {
         if (prev.back) URL.revokeObjectURL(prev.back.url);
-        return prev.back ? { ...prev, back: null } : prev;
+        return prev.front || prev.back ? { front: null, back: null } : prev;
       });
-      setCropping((prev) => (prev.back ? { ...prev, back: false } : prev));
+      setCropping({ front: false, back: false });
+      setCropFailed({ front: false, back: false });
       return;
     }
     let cancelled = false;
-    setCropping((prev) => ({ ...prev, back: true }));
-    autoCropCard(store.back)
-      .then((next) => {
-        if (cancelled) {
-          if (next) URL.revokeObjectURL(next.url);
-          return;
-        }
+    for (const [slot, photo, enabled] of slots) {
+      if (!photo || !enabled) {
         setCropped((prev) => {
-          if (prev.back) URL.revokeObjectURL(prev.back.url);
-          return { ...prev, back: next };
+          if (prev[slot]) URL.revokeObjectURL(prev[slot].url);
+          return prev[slot] ? { ...prev, [slot]: null } : prev;
         });
-        setCropping((prev) => ({ ...prev, back: false }));
-      })
-      .catch(() => {
-        if (!cancelled) setCropping((prev) => ({ ...prev, back: false }));
-      });
+        setCropping((prev) =>
+          prev[slot] ? { ...prev, [slot]: false } : prev,
+        );
+        setCropFailed((prev) =>
+          prev[slot] ? { ...prev, [slot]: false } : prev,
+        );
+        continue;
+      }
+      setCropping((prev) => ({ ...prev, [slot]: true }));
+      setCropFailed((prev) => ({ ...prev, [slot]: false }));
+      autoCropCard(photo)
+        .then((next) => {
+          if (cancelled) {
+            if (next) URL.revokeObjectURL(next.url);
+            return;
+          }
+          setCropped((prev) => {
+            if (prev[slot]) URL.revokeObjectURL(prev[slot].url);
+            return { ...prev, [slot]: next };
+          });
+          setCropping((prev) => ({ ...prev, [slot]: false }));
+          setCropFailed((prev) => ({ ...prev, [slot]: !next }));
+        })
+        .catch(() => {
+          if (cancelled) return;
+          setCropping((prev) => ({ ...prev, [slot]: false }));
+          setCropFailed((prev) => ({ ...prev, [slot]: true }));
+        });
+    }
     return () => {
       cancelled = true;
     };
-  }, [passport, store.back]);
+  }, [passport, store.front, store.back, autoCrop.front, autoCrop.back]);
   useEffect(() => {
     if (!passport || !removeBg || !store.portrait) {
       setCutout(null);
@@ -215,8 +211,13 @@ function EditorBody({
     if (slot === "portrait") resetCrop();
     else {
       setTrims((v) => ({ ...v, [slot]: defaultTrim }));
-      setAutoCrop((v) => ({ ...v, [slot]: true }));
+      setCropFailed((v) => ({ ...v, [slot]: false }));
     }
+  }
+  function resetToFullPhotos() {
+    setAutoCrop({ front: false, back: false });
+    setCropFailed({ front: false, back: false });
+    setTrims({ front: defaultTrim, back: defaultTrim });
   }
   function reset() {
     setPaper(settings.defaultPaper);
@@ -232,7 +233,8 @@ function EditorBody({
     setFeed(settings.rotateForPortraitFeed);
     setAngles({ front: 0, back: 0, portrait: 0 });
     setTrims({ front: defaultTrim, back: defaultTrim });
-    setAutoCrop({ front: true, back: true });
+    setAutoCrop({ front: false, back: false });
+    setCropFailed({ front: false, back: false });
     setRemoveBg(false);
     setBgColor("#ffffff");
     setCutout(null);
@@ -352,6 +354,7 @@ function EditorBody({
                     setAngles((a) => ({ ...a, front: a.back, back: a.front }));
                     setTrims((t) => ({ front: t.back, back: t.front }));
                     setAutoCrop((v) => ({ front: v.back, back: v.front }));
+                    setCropFailed((v) => ({ front: v.back, back: v.front }));
                   }}
                 >
                   <ArrowLeftRight />
@@ -359,23 +362,40 @@ function EditorBody({
                 </Button>
               </div>
             )}
-            {!passport && (cropping.front || cropping.back) && (
-              <p className="bg-status" role="status">
-                {l("Detecting card edges…", "அட்டை ஓரங்களைக் கண்டறிகிறது…")}
-              </p>
-            )}
-            {!passport && (cropped.front || cropped.back) && (
-              <Toggle
-                label={l(
-                  "Auto-crop to card size",
-                  "அட்டை அளவில் தானாக வெட்டு",
+            {!passport && (store.front || store.back) && (
+              <div className="bg-controls">
+                <Toggle
+                  label={l(
+                    "Trim background (optional)",
+                    "பின்னணியை வெட்டு (விருப்பம்)",
+                  )}
+                  value={autoCrop.front || autoCrop.back}
+                  onChange={(v) => setAutoCrop({ front: v, back: v })}
+                />
+                {(cropping.front || cropping.back) && (
+                  <p className="bg-status" role="status">
+                    {l(
+                      "Detecting card edges…",
+                      "அட்டை ஓரங்களைக் கண்டறிகிறது…",
+                    )}
+                  </p>
                 )}
-                value={
-                  (!cropped.front || autoCrop.front) &&
-                  (!cropped.back || autoCrop.back)
-                }
-                onChange={(v) => setAutoCrop({ front: v, back: v })}
-              />
+                {!cropping.front &&
+                  !cropping.back &&
+                  ((autoCrop.front && cropFailed.front) ||
+                    (autoCrop.back && cropFailed.back)) && (
+                    <p className="bg-status" role="status">
+                      {l(
+                        "Couldn't detect card edges",
+                        "அட்டை ஓரங்களைக் கண்டறிய முடியவில்லை",
+                      )}
+                    </p>
+                  )}
+                <Button onClick={resetToFullPhotos}>
+                  <RotateCcw />
+                  {l("Reset to full photo", "முழுப் படத்திற்கு மீட்டமை")}
+                </Button>
+              </div>
             )}
           </div>
         </section>
@@ -611,15 +631,13 @@ function EditorBody({
                           {l("Adjust", "சரிசெய்")} ·{" "}
                           {slot === "front" ? frontLabel : backLabel}
                         </summary>
-                        {cropped[slot] && (
-                          <Toggle
-                            label={l("Auto-crop card", "அட்டை தானியங்கி வெட்டு")}
-                            value={autoCrop[slot]}
-                            onChange={(v) =>
-                              setAutoCrop((prev) => ({ ...prev, [slot]: v }))
-                            }
-                          />
-                        )}
+                        <Toggle
+                          label={l("Trim this side", "இப்பக்கத்தை வெட்டு")}
+                          value={autoCrop[slot]}
+                          onChange={(v) =>
+                            setAutoCrop((prev) => ({ ...prev, [slot]: v }))
+                          }
+                        />
                         <Field label={l("Trim edges (zoom)", "ஓரங்களை வெட்டு")}>
                           <input
                             type="range"
@@ -664,14 +682,13 @@ function EditorBody({
                           </Field>
                         ))}
                         <Button
-                          onClick={() =>
-                            setTrims((v) => ({ ...v, [slot]: defaultTrim }))
-                          }
+                          onClick={() => {
+                            setTrims((v) => ({ ...v, [slot]: defaultTrim }));
+                            setAutoCrop((v) => ({ ...v, [slot]: false }));
+                            setCropFailed((v) => ({ ...v, [slot]: false }));
+                          }}
                         >
-                          {l(
-                            "Reset to full photo",
-                            "முழுப் படத்திற்கு மீட்டமை",
-                          )}
+                          {l("Reset side", "பக்கத்தை மீட்டமை")}
                         </Button>
                       </details>
                     ),

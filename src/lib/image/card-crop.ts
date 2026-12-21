@@ -131,7 +131,7 @@ function evaluateSegment(
     const inY = clamp(Math.round(sy + ny * 5), 0, h - 1);
     const outX = clamp(Math.round(sx - nx * 6), 0, w - 1);
     const outY = clamp(Math.round(sy - ny * 6), 0, h - 1);
-    if (inX !== outX || inY !== outY) {
+    if (Math.hypot(inX - outX, inY - outY) >= 4) {
       const pi = (inY * w + inX) * 4;
       const po = (outY * w + outX) * 4;
       contrastSum += gray[inY * w + inX] - gray[outY * w + outX];
@@ -149,6 +149,7 @@ function evaluateSegment(
     avgMag: magSum / (samples - 1),
     signedContrast: validContrast ? contrastSum / validContrast : 0,
     rgbJump: validContrast ? rgbDiffSum / validContrast : 0,
+    hasBoundaryContrast: validContrast >= Math.floor((samples - 1) * 0.5),
     pts,
     tx,
     ty,
@@ -396,10 +397,10 @@ export function detectCardQuad(photo: Photo): CardQuad | null {
             if (rh < h * 0.15) continue;
 
             const area = rw * rh;
-            if (area < totalArea * 0.08 || area > totalArea * 0.88) continue;
+            if (area < totalArea * 0.12 || area > totalArea * 0.85) continue;
 
             const ratio = Math.max(rw, rh) / Math.min(rw, rh);
-            if (ratio < 1.32 || ratio > 1.88) continue;
+            if (ratio < 1.38 || ratio > 1.8) continue;
 
             const rawCorners = [
               toPt(u1, v1),
@@ -443,15 +444,16 @@ export function detectCardQuad(photo: Photo): CardQuad | null {
                 edgeThresh,
               ),
             );
-            if (sideStats.some((s) => !s)) continue;
+            if (sideStats.some((s) => !s || !s.hasBoundaryContrast)) continue;
             const supports = sideStats.map((s) => s!.support);
             const minSup = Math.min(...supports);
             const meanSup = supports.reduce((a, b) => a + b, 0) / 4;
-            if (minSup < 0.36 || meanSup < 0.52) continue;
+            if (minSup < 0.52 || meanSup < 0.68) continue;
 
-            const avgRgbJump =
-              sideStats.reduce((a, s) => a + s!.rgbJump, 0) / 4;
-            if (avgRgbJump < 16) continue;
+            const rgbJumps = sideStats.map((s) => s!.rgbJump);
+            const minRgbJump = Math.min(...rgbJumps);
+            const avgRgbJump = rgbJumps.reduce((a, b) => a + b, 0) / 4;
+            if (minRgbJump < 18 || avgRgbJump < 28) continue;
             const avgMag =
               sideStats.reduce((a, s) => a + s!.avgMag, 0) / 4;
             const aspectScore = Math.exp(
@@ -480,11 +482,46 @@ export function detectCardQuad(photo: Photo): CardQuad | null {
     refineQuad(best.quad, w, h, rgba, gray, gx, gy, mag, edgeThresh) ??
     best.quad;
 
+  // Verify the refined quad still passes confidence checks before cropping.
+  const rcx = refined.reduce((s, p) => s + p.x, 0) / 4;
+  const rcy = refined.reduce((s, p) => s + p.y, 0) / 4;
+  const refinedStats = [0, 1, 2, 3].map((s) =>
+    evaluateSegment(
+      refined[s],
+      refined[(s + 1) % 4],
+      rcx,
+      rcy,
+      w,
+      h,
+      rgba,
+      gray,
+      gx,
+      gy,
+      mag,
+      edgeThresh,
+    ),
+  );
+  if (refinedStats.some((s) => !s)) return null;
+  const rSupports = refinedStats.map((s) => s!.support);
+  if (
+    Math.min(...rSupports) < 0.48 ||
+    rSupports.reduce((a, b) => a + b, 0) / 4 < 0.62
+  ) {
+    return null;
+  }
+  const rwRef =
+    (dist(refined[0], refined[1]) + dist(refined[3], refined[2])) / 2;
+  const rhRef =
+    (dist(refined[0], refined[3]) + dist(refined[1], refined[2])) / 2;
+  const rRatio = Math.max(rwRef, rhRef) / Math.max(1, Math.min(rwRef, rhRef));
+  if (rRatio < 1.36 || rRatio > 1.82) return null;
+
+  // Expand slightly (1.5%) outward from center so card borders are never shaved off.
   const invX = photo.width / w;
   const invY = photo.height / h;
   return refined.map((p) => ({
-    x: clamp(p.x * invX, 0, photo.width),
-    y: clamp(p.y * invY, 0, photo.height),
+    x: clamp((rcx + (p.x - rcx) * 1.015) * invX, 0, photo.width),
+    y: clamp((rcy + (p.y - rcy) * 1.015) * invY, 0, photo.height),
   })) as CardQuad;
 }
 

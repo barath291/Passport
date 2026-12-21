@@ -145,63 +145,141 @@ test("passport removes portrait background and applies chosen background color",
     )
     .toBe(true);
 });
-test("aadhaar auto-crops a card surrounded by background to 85.6:54 aspect", async ({
+test("aadhaar renders wide, tall, and background photos uncropped by default, and trims/resets optionally", async ({
   page,
 }) => {
-  const cardPhoto = await page.evaluate(() => {
-    const c = document.createElement("canvas");
-    c.width = 450;
-    c.height = 600;
-    const ctx = c.getContext("2d")!;
-    ctx.fillStyle = "#222933";
-    ctx.fillRect(0, 0, c.width, c.height);
-    // Draw a realistic 85.6:54 card (317x200) inside the desk background.
-    ctx.fillStyle = "#f4f1ea";
-    ctx.fillRect(66, 200, 317, 200);
-    ctx.fillStyle = "#1f2937";
-    ctx.fillRect(92, 224, 140, 14);
-    ctx.fillRect(286, 240, 72, 72);
-    return c.toDataURL("image/png").split(",")[1];
-  });
-  const file = {
-    name: "card-on-desk.png",
-    mimeType: "image/png",
-    buffer: Buffer.from(cardPhoto, "base64"),
-  };
+  async function makePng(
+    width: number,
+    height: number,
+    bg: string,
+    inner?: { x: number; y: number; w: number; h: number },
+  ) {
+    const base64 = await page.evaluate(
+      ({ width, height, bg, inner }) => {
+        const c = document.createElement("canvas");
+        c.width = width;
+        c.height = height;
+        const ctx = c.getContext("2d")!;
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, width, height);
+        // Distinct edge markers on all four corners to verify zero cropping.
+        ctx.fillStyle = "#111827";
+        ctx.fillRect(0, 0, 12, 12);
+        ctx.fillRect(width - 12, 0, 12, 12);
+        ctx.fillRect(0, height - 12, 12, 12);
+        ctx.fillRect(width - 12, height - 12, 12, 12);
+        if (inner) {
+          ctx.fillStyle = "#f4f1ea";
+          ctx.fillRect(inner.x, inner.y, inner.w, inner.h);
+          ctx.fillStyle = "#1f2937";
+          ctx.fillRect(inner.x + 24, inner.y + 24, 120, 14);
+          ctx.fillRect(inner.x + inner.w - 92, inner.y + 34, 68, 68);
+        }
+        return c.toDataURL("image/png").split(",")[1];
+      },
+      { width, height, bg, inner },
+    );
+    return {
+      name: "aadhaar-test.png",
+      mimeType: "image/png",
+      buffer: Buffer.from(base64, "base64"),
+    };
+  }
+
   await page.goto("/aadhaar");
-  await page.locator("input[type=file]").nth(0).setInputFiles(file);
-  await page.locator("input[type=file]").nth(1).setInputFiles(file);
-  await expect(page.getByLabel("Auto-crop to card size")).toBeVisible({
-    timeout: 15000,
-  });
-  await expect(page.getByLabel("Auto-crop to card size")).toBeChecked();
-  const croppedAspect = await page.locator("canvas").evaluate((el) => {
+
+  // 1) Wide photo + Tall photo: default OFF, contain-fit preserves exact aspect ratios.
+  const wide = await makePng(480, 200, "#dc2626");
+  const tall = await makePng(200, 400, "#2563eb");
+  await page.locator("input[type=file]").nth(0).setInputFiles(wide);
+  await page.locator("input[type=file]").nth(1).setInputFiles(tall);
+
+  const trimToggle = page.getByLabel("Trim background (optional)");
+  await expect(trimToggle).toBeVisible();
+  await expect(trimToggle).not.toBeChecked();
+  await expect(
+    page.getByRole("button", { name: "Reset to full photo", exact: true }),
+  ).toBeVisible();
+
+  const pairBoxes = await page.locator("canvas").evaluate((el) => {
     const c = el as HTMLCanvasElement;
     const ctx = c.getContext("2d")!;
     const { data, width, height } = ctx.getImageData(0, 0, c.width, c.height);
-    let minX = width,
-      maxX = 0,
-      minY = height,
-      maxY = 0;
+    const boxes = [
+      [width, height, 0, 0],
+      [width, height, 0, 0],
+    ];
     for (let y = 0; y < height; y++) {
       for (let x = 0; x < width; x++) {
         const i = (y * width + x) * 4;
-        if (data[i] < 248 && data[i + 1] < 248 && data[i + 2] < 248) {
-          minX = Math.min(minX, x);
-          maxX = Math.max(maxX, x);
-          minY = Math.min(minY, y);
-          maxY = Math.max(maxY, y);
-        }
+        const r = data[i],
+          g = data[i + 1],
+          b = data[i + 2];
+        const slot =
+          r > 190 && g < 80 && b < 80 ? 0 : b > 190 && r < 80 && g < 120 ? 1 : -1;
+        if (slot < 0) continue;
+        boxes[slot][0] = Math.min(boxes[slot][0], x);
+        boxes[slot][1] = Math.min(boxes[slot][1], y);
+        boxes[slot][2] = Math.max(boxes[slot][2], x);
+        boxes[slot][3] = Math.max(boxes[slot][3], y);
       }
     }
-    return {
-      cardHeight: maxY - minY,
-      hasDarkDeskBorder: (() => {
-        const topLeft = ctx.getImageData(minX + 2, minY + 2, 1, 1).data;
-        return topLeft[0] > 180;
-      })(),
-    };
+    return boxes;
   });
-  expect(croppedAspect.hasDarkDeskBorder).toBe(true);
-  expect(croppedAspect.cardHeight).toBeGreaterThan(200);
+  expect((pairBoxes[0][2] - pairBoxes[0][0]) / (pairBoxes[0][3] - pairBoxes[0][1])).toBeCloseTo(2.4, 1);
+  expect((pairBoxes[1][2] - pairBoxes[1][0]) / (pairBoxes[1][3] - pairBoxes[1][1])).toBeCloseTo(0.5, 1);
+
+  // Turning Trim ON for photos without confident card edges shows fallback message & keeps full photo.
+  await trimToggle.check();
+  await expect(page.getByText("Couldn't detect card edges")).toBeVisible({
+    timeout: 15000,
+  });
+  await page.getByRole("button", { name: "Reset to full photo", exact: true }).click();
+  await expect(trimToggle).not.toBeChecked();
+
+  // 2) Photo with lots of background: uncropped by default, optionally trims to card and resets.
+  const desk = await makePng(450, 600, "#222933", {
+    x: 66,
+    y: 200,
+    w: 317,
+    h: 200,
+  });
+  await page.locator("input[type=file]").nth(0).setInputFiles(desk);
+  await page.locator("input[type=file]").nth(1).setInputFiles(desk);
+  await expect(trimToggle).not.toBeChecked();
+
+  const measureSlotWidthRatio = () =>
+    page.locator("canvas").evaluate((el) => {
+      const c = el as HTMLCanvasElement;
+      const ctx = c.getContext("2d")!;
+      const { data, width, height } = ctx.getImageData(0, 0, c.width, c.height);
+      let minX = width,
+        maxX = 0,
+        minY = height,
+        maxY = 0;
+      for (let y = 0; y < height; y++) {
+        for (let x = 0; x < width / 2; x++) {
+          const i = (y * width + x) * 4;
+          if (data[i] < 248 && data[i + 1] < 248 && data[i + 2] < 248) {
+            minX = Math.min(minX, x);
+            maxX = Math.max(maxX, x);
+            minY = Math.min(minY, y);
+            maxY = Math.max(maxY, y);
+          }
+        }
+      }
+      return (maxX - minX) / (maxY - minY);
+    });
+
+  // Uncropped 450x600 photo preserves its own 0.75 aspect ratio.
+  await expect.poll(measureSlotWidthRatio).toBeCloseTo(0.75, 1);
+
+  // Turning Trim ON trims to the confident 85.6:54 card (~1.585).
+  await trimToggle.check();
+  await expect.poll(measureSlotWidthRatio, { timeout: 15000 }).toBeCloseTo(85.6 / 54, 1);
+
+  // Reset to full photo undoes the trim and unchecks the toggle.
+  await page.getByRole("button", { name: "Reset to full photo", exact: true }).click();
+  await expect(trimToggle).not.toBeChecked();
+  await expect.poll(measureSlotWidthRatio).toBeCloseTo(0.75, 1);
 });

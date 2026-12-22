@@ -12,6 +12,7 @@
     "postinstall": "node scripts/prepare-workers.mjs"
   },
   "dependencies": {
+    "@imgly/background-removal": "^1.7.0",
     "@mediapipe/tasks-vision": "^1.5.0",
     "@radix-ui/react-slot": "^1.2.0",
     "@tanstack/react-query": "^5.74.0",

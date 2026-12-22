@@ -208,8 +208,10 @@ function EditorBody({
   function put(slot: Slot, p: Photo) {
     store.put(slot, p);
     setAngles((a) => ({ ...a, [slot]: 0 }));
-    if (slot === "portrait") resetCrop();
-    else {
+    if (slot === "portrait") {
+      setCutout(null);
+      resetCrop();
+    } else {
       setTrims((v) => ({ ...v, [slot]: defaultTrim }));
       setCropFailed((v) => ({ ...v, [slot]: false }));
     }
@@ -299,7 +301,7 @@ function EditorBody({
   const frontLabel = l("Front photo", "முன்பக்கப் படம்"),
     backLabel = l("Back photo", "பின்பக்கப் படம்");
   const complete = passport
-    ? !!store.portrait && !!crop
+    ? !!store.portrait && !!crop && (!removeBg || !!cutout)
     : !!store.front && !!store.back;
   return (
     <div className="editor-layout">

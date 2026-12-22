@@ -12,7 +12,7 @@ files.push(
   "/heic-decoder.js",
   "/mediapipe/vision_wasm_internal.js",
   "/mediapipe/vision_wasm_internal.wasm",
-  "/models/selfie_segmenter.tflite",
+  "/models/selfie_multiclass_256x256.tflite",
   "/sample-portrait.webp",
   "/icon-192.png",
   "/icon-512.png",
